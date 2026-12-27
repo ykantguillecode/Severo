@@ -1,5 +1,11 @@
 # Severo
 
+> **A local-first lab notebook with plates, western blots, qPCR and bench calculators for molecular and cell biology.**
+
+**[⬇ Download the latest release](https://github.com/ykantguillecode/Severo/releases/latest)** · Beta. Linux, Windows and macOS.
+
+<p align="center"><img src="docs/screenshot.png" alt="Severo 96-well plate editor" width="800"></p>
+
 Named after Severo Ochoa, the Spanish biochemist who received the 1959 Nobel Prize in Physiology or Medicine for work on RNA synthesis.
 
 A local-first lab notebook and bench tools for molecular and cell biology. It runs on your computer, keeps everything in one JSON file and sends nothing anywhere. The interface is in English.
