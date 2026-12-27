@@ -3,6 +3,7 @@ name: Release
 on:
   push:
     tags: ['v*']
+  workflow_dispatch: # builds every package without publishing
 
 permissions:
   contents: read
@@ -61,8 +62,34 @@ jobs:
           path: dist/*.dmg
           if-no-files-found: error
 
+  windows:
+    needs: test
+    runs-on: windows-latest
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static # no Visual C++ redistributable needed
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test -p severo-core --locked # storage and calculations on Windows
+      - run: cargo build --release --locked
+      - name: Build installer
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          magick -background none packaging/severo.svg -define icon:auto-resize=256,48,32,16 dist/severo.ico
+          $find = { Get-ChildItem "${env:ProgramFiles(x86)}/Inno Setup*/ISCC.exe", "$env:ProgramFiles/Inno Setup*/ISCC.exe" -ErrorAction SilentlyContinue | Select-Object -First 1 }
+          if (-not (& $find)) { choco install innosetup -y --no-progress }
+          $version = (Select-String '^version = "(.*)"' Cargo.toml).Matches[0].Groups[1].Value
+          & (& $find) "/DVersion=$version" packaging/severo.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/*.exe
+          if-no-files-found: error
+
   publish:
-    needs: [test, linux, macos]
+    if: github.ref_type == 'tag'
+    needs: [test, linux, macos, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -82,6 +109,7 @@ jobs:
 
           - Linux: `.deb` (Debian/Ubuntu), `.rpm` (Fedora/openSUSE), `.AppImage` (x86_64).
           - macOS 11+: universal `.dmg` (Apple Silicon and Intel). Drag Severo to Applications.
+          - Windows 10/11 (x86_64): `setup-x64.exe`. Unsigned: on the SmartScreen warning choose More info > Run anyway.
 
           Severo is the new name of LabTools. Your data is copied automatically on first run.
 
@@ -90,7 +118,5 @@ jobs:
 
           Verify downloads with `sha256sum -c SHA256SUMS`.
           NOTES
-          flags=()
-          case "$GITHUB_REF_NAME" in *-*) flags+=(--prerelease) ;; esac
           gh release create "$GITHUB_REF_NAME" dist/* --verify-tag \
-            --title "Severo ${GITHUB_REF_NAME#v}" --notes-file notes.md "${flags[@]}"
+            --title "Severo ${GITHUB_REF_NAME#v}" --notes-file notes.md --latest

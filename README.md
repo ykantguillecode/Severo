@@ -46,6 +46,7 @@ Download the file for your system from [Releases](https://github.com/ykantguille
 | Fedora, openSUSE | `.rpm` | `sudo dnf install ./severo-*.rpm` or `sudo zypper install ./severo-*.rpm` |
 | Other Linux | `.AppImage` | `chmod +x Severo-*.AppImage`, then run it |
 | macOS 11 or later | `.dmg` | Open it and drag Severo to Applications |
+| Windows 10 or later | `-setup-x64.exe` | Run it. It is unsigned: on the SmartScreen warning choose **More info > Run anyway** |
 
 The macOS app is not notarized. The first time, right-click it and choose **Open** (on macOS 15 or later: System Settings > Privacy & Security > Open Anyway).
 

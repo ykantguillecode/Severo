@@ -282,7 +282,7 @@ pub fn analyze(blot: &Blot) -> Analysis {
                     normalized,
                     fold: normalized
                         .zip(mean)
-                        .and_then(|(n, m)| (m > 0.0).then(|| n / m)),
+                        .and_then(|(n, m)| (m > 0.0).then_some(n / m)),
                 })
                 .collect(),
         });
