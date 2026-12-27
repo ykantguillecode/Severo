@@ -16,7 +16,7 @@ jobs:
     needs: test
     runs-on: ubuntu-22.04 # oldest hosted runner: keeps the required glibc low
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Tag must match Cargo.toml
         if: github.ref_type == 'tag'
         run: |
@@ -41,7 +41,7 @@ jobs:
       - run: packaging/build-rpm.sh
       - run: packaging/build-appimage.sh
       - run: dpkg-deb -I dist/*.deb && rpm -qpR dist/*.rpm
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: linux
           path: dist/*
@@ -51,13 +51,13 @@ jobs:
     needs: test
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
       - run: brew install librsvg
       - run: packaging/build-dmg.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: macos
           path: dist/*.dmg
@@ -69,7 +69,7 @@ jobs:
     env:
       RUSTFLAGS: -C target-feature=+crt-static # no Visual C++ redistributable needed
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test -p severo-core --locked # storage and calculations on Windows
       - run: cargo build --release --locked
@@ -82,7 +82,7 @@ jobs:
           $version = (Select-String '^version = "(.*)"' Cargo.toml).Matches[0].Groups[1].Value
           & (& $find) "/DVersion=$version" packaging/severo.iss
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows
           path: dist/*.exe
@@ -95,7 +95,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
