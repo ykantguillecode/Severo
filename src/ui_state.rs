@@ -7,7 +7,10 @@ use egui::{Key, KeyboardShortcut, Modifiers};
 
 use crate::calculators::CalcState;
 use crate::lab::{Area, Id};
-use crate::{blots, culture, inventory, notebook, plates, protocols, stocks, timers};
+use crate::{
+    attach, blots, culture, growth, images, inventory, notebook, plates, protocols, salas, stocks,
+    timers,
+};
 
 /// The name of egui's `COMMAND` modifier on this platform.
 pub const MOD: &str = if cfg!(target_os = "macos") {
@@ -63,6 +66,8 @@ pub enum View {
     Culture,
     Stocks,
     Inventory,
+    Images,
+    Growth,
     Timers,
     Calculators,
     Settings,
@@ -70,7 +75,7 @@ pub enum View {
 
 impl View {
     /// The sidebar's groups, in order. Settings sits apart, at the bottom.
-    pub const SECTIONS: [(&str, &[Self]); 3] = [
+    pub const SECTIONS: [(&str, &[Self]); 4] = [
         (
             "Records",
             &[
@@ -85,6 +90,7 @@ impl View {
             "Cells and materials",
             &[Self::Culture, Self::Stocks, Self::Inventory],
         ),
+        ("Analysis", &[Self::Images, Self::Growth]),
         ("Bench", &[Self::Timers, Self::Calculators]),
     ];
 
@@ -109,7 +115,7 @@ impl View {
             Self::Timers => (Key::Num8, "8"),
             Self::Calculators => (Key::Num9, "9"),
             Self::Settings => return Some(Shortcut::PREFERENCES),
-            Self::Blots => return None,
+            Self::Blots | Self::Images | Self::Growth => return None,
         };
         Some(Shortcut { key, text })
     }
@@ -124,6 +130,8 @@ impl View {
             Self::Culture => "Cell culture",
             Self::Inventory => "Inventory",
             Self::Stocks => "Strains & stocks",
+            Self::Images => "Images",
+            Self::Growth => "Growth curves",
             Self::Timers => "Timers",
             Self::Calculators => "Calculators",
             Self::Settings => "Settings",
@@ -150,6 +158,8 @@ impl View {
                         | ("notes", Self::Notebook)
                         | ("culture", Self::Culture)
                         | ("stocks", Self::Stocks)
+                        | ("growth", Self::Growth)
+                        | ("microscopy", Self::Images)
                 )
         })
     }
@@ -178,6 +188,11 @@ pub struct UiState {
     pub dialog: Option<AppDialog>,
     /// The first-run assistant, while it is up.
     pub wizard: Option<crate::wizard::State>,
+    /// Where attachments are copied to; `None` in the example lab.
+    pub store: Option<PathBuf>,
+    /// Files dropped on the window, waiting for a screen to take them.
+    pub dropped: Vec<PathBuf>,
+    pub attach: attach::State,
     pub today: crate::dashboard::State,
     pub notebook: notebook::State,
     pub protocols: protocols::State,
@@ -185,6 +200,9 @@ pub struct UiState {
     pub plates: plates::State,
     pub blots: blots::State,
     pub stocks: stocks::State,
+    pub salas: salas::State,
+    pub growth: growth::State,
+    pub images: images::State,
     pub inventory: inventory::State,
     pub timers: timers::State,
     pub calc: CalcState,
@@ -224,12 +242,16 @@ impl UiState {
 
     pub fn modal_open(&self) -> bool {
         self.dialog.is_some()
+            || self.attach.modal_open()
             || self.notebook.modal_open()
             || self.protocols.modal_open()
             || self.culture.modal_open()
             || self.plates.modal_open()
             || self.blots.modal_open()
             || self.stocks.modal_open()
+            || self.salas.modal_open()
+            || self.growth.modal_open()
+            || self.images.modal_open()
             || self.inventory.modal_open()
             || self.timers.modal_open()
     }
@@ -241,6 +263,9 @@ impl UiState {
         self.plates.clear_selection();
         self.blots.clear_selection();
         self.stocks.clear_selection();
+        self.salas.clear_selection();
+        self.growth.clear_selection();
+        self.images.clear_selection();
         self.inventory.clear_selection();
         self.timers.clear_selection();
     }

@@ -16,9 +16,10 @@ A local-first lab notebook and bench tools for molecular and cell biology. It ru
 
 **Records**
 - **Today:** a diary. Pick a day on the week strip, write what you did, and see that day's entries, plates, blots, freezes and thaws. Alerts and the bench sit beside it.
-- **Notebook:** the archive of dated entries, with search, tags, status, links to protocols, plates and blots, and file attachments. Attachments are copied to an `attachments` folder next to the lab file; removing one never deletes the file.
+- **Notebook:** the archive of dated entries, with search, tags, status, links to protocols, plates and blots, and file attachments.
 - **Protocols:** step lists with timed runs. Finishing a run files an entry in the diary.
 - **Plates:** 6, 12, 24, 48 and 96-well maps with samples, conditions, replicates, a colour legend and TSV/CSV copy.
+- **Attachments:** notebook entries, plates, blots, cultures and stocks take files, picked or dropped on the window. They are copied to an `attachments` folder next to the lab file; removing one never deletes the file.
 
 **Experiment design and analysis**
 - **qPCR plates:** lay out samples, targets, replicates, no-template controls and a standard curve; master mix per target with overage; paste a Ct table; standard curve (slope, R², efficiency), relative expression per group with warnings.
@@ -26,12 +27,19 @@ A local-first lab notebook and bench tools for molecular and cell biology. It ru
 - **Antibodies:** reagents can carry role, target, host, conjugate and dilution; filter the inventory by antibodies.
 
 **Cells and materials**
-- **Cell culture:** lines, passages, mycoplasma tests, and a log of frozen and thawed vials.
+- **Cell culture:** lines, passages, mycoplasma tests, a passage schedule, hemocytometer counts and a log of frozen and thawed vials.
 - **Strains & stocks:** plasmids, bacteria, yeast, cell lines and viruses with their freezer position.
+- **Salas:** a stock can carry its sequence as a session of the [Salas](https://github.com/ykantguillecode/Salas) sequence editor (`.grsx`): import one (dropped on the screen, picked, or left by Salas in the `inbox` folder next to the lab file) with its primers, create one from a pasted sequence, and open it in Salas. Opening a file directly needs a Salas version that accepts it on the command line; with an older one, drag the file onto its window.
 - **Inventory:** reagents and antibodies with lot, quantity, refill level and expiry date.
 
 **Bench**
 - **Timers:** several at once; they keep counting while the app is closed.
+- **Growth curves:** replicates, doubling time, exponential and logistic fits;
+  export as SVG, 300 dpi PNG, CSV or a Python/R script.
+- **Images:** fluorescence channel overlay, nuclei counts, stain separation for IHC, colony counts (CFU/mL) and hemocytometer photos. Automatic counts are a starting point: check the marks. The image operations are equivalents of [ImageJ](https://imagej.net/ij/)'s (public domain), written from the published algorithms.
+- **Notifications:** timers ring with a system notification, also after you
+  close the app. A daily summary of what is due (passages, feeds, planned
+  entries, expiring reagents) arrives only while Severo is open: with the app closed only timers ring.
 - **Calculators:**
   - Solutions: molarity, dilution, serial dilution
   - Nucleic acids: quantification, primer tools (Tm, GC content, reverse complement), PCR mix, ligation
@@ -69,8 +77,12 @@ To check a download, put `SHA256SUMS` next to it and run `sha256sum -c --ignore-
 - Set `SEVERO_DATA` to use a different file (the old `LABTOOLS_DATA` still works).
 - Backups go to a `backups` folder next to the file. You can export and restore them from Settings.
 - A second window on the same file opens read-only.
-- Older files are upgraded when opened (now schema 3: blots, antibodies, qPCR data and attachments). Do not open a file saved by this version with an older release: it would drop the newer data when saving.
-- Backups are JSON only; attached files are not included in them.
+- Older files are upgraded when opened (now schema 4: cell counts, growth curves, images, Salas links and attachments on every record). Do not open a file saved by this version with an older release: it would drop the newer data when saving.
+- Backups are JSON only; attached files, images and Salas sessions are not included in them. Copy the `attachments` folder too.
+
+## Linux and Wayland
+
+In a Wayland session with XWayland, Severo runs through X11, because files can only be dropped on it that way. On fractional scaling it may look less sharp; `SEVERO_WAYLAND=1` keeps native Wayland, without drag and drop.
 
 ## Build from source
 
@@ -91,7 +103,7 @@ cargo test --workspace
 
 `.cargo/config.toml` limits builds to 4 jobs and slim debug info so they fit in 12 GB of RAM; raise `jobs` if you have more.
 
-The code is a workspace of three crates: `severo-core` (data, rules and calculations, no GUI), `severo-ui` (theme, widgets, charts, motion) and `severo` (the app, in `src/`, one folder per feature with its screen). Packaging scripts are in `packaging/`; pushing a `v<version>` tag builds and publishes a release.
+The code is a workspace of four crates: `severo-core` (data, rules and calculations, no GUI), `severo-image` (pixel operations), `severo-ui` (theme, widgets, charts, motion) and `severo` (the app, in `src/`, one folder per feature with its screen). Packaging scripts are in `packaging/`; pushing a `v<version>` tag builds and publishes a release.
 
 ## License
 

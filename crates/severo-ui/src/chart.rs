@@ -1,13 +1,146 @@
 //! Small charts drawn with the painter: bars or points, each with an optional
 //! error bar. A series is `(label, value, sd)` per group. Bars grow in when
-//! their value changes; nothing loops.
+//! their value changes; nothing loops. [`scene`] paints a `figure` as it is.
 
 use std::hash::Hash;
 
-use egui::{Align2, FontId, Pos2, Rect, Response, Sense, Stroke, Ui, vec2};
+use egui::epaint::TextShape;
+use egui::{
+    Align2, Color32, FontId, Mesh, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, pos2, vec2,
+};
+use severo_core::figure::{Anchor, FigureColours, Prim, Rgb, Scene, linear_axis};
 
 use crate::motion;
-use crate::theme::{T_LABEL, palette};
+use crate::theme::{T_LABEL, display, palette};
+
+/// A figure never grows past this many times its own size.
+const MAX_ZOOM: f32 = 1.6;
+
+/// The figure's colours on the card it sits on.
+pub fn figure_colours(ui: &Ui) -> FigureColours {
+    let p = palette(ui);
+    let rgb = |c: Color32| [c.r(), c.g(), c.b()];
+    FigureColours {
+        text: rgb(p.text),
+        muted: rgb(p.muted),
+        grid: rgb(p.surface.lerp_to_gamma(p.line, 0.7)),
+        axis: rgb(p.surface.lerp_to_gamma(p.muted, 0.6)),
+        surface: rgb(p.surface),
+    }
+}
+
+/// Paints `scene` scaled to the width, with a readout of the nearest point.
+pub fn scene(ui: &mut Ui, scene: &Scene) -> Response {
+    let [w, h] = scene.size;
+    let zoom = (ui.available_width() / w).clamp(0.1, MAX_ZOOM);
+    let (rect, response) = ui.allocate_exact_size(vec2(w * zoom, h * zoom), Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, "Figure"));
+    if !ui.is_rect_visible(rect) {
+        return response;
+    }
+    let at = |p: [f32; 2]| rect.min + vec2(p[0], p[1]) * zoom;
+    let color = |c: Rgb| Color32::from_rgb(c[0], c[1], c[2]);
+    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    let plot = scene.plot;
+    let clipped = painter.with_clip_rect(
+        Rect::from_min_max(at([plot.x0, plot.y0]), at([plot.x1, plot.y1]))
+            .expand(6.0 * zoom)
+            .intersect(painter.clip_rect()),
+    );
+    for (i, prim) in scene.prims.iter().enumerate() {
+        let painter = if scene.data.contains(&i) {
+            &clipped
+        } else {
+            &painter
+        };
+        match prim {
+            Prim::Line {
+                pts,
+                width,
+                colour,
+                dash,
+            } => {
+                let pts: Vec<Pos2> = pts.iter().map(|p| at(*p)).collect();
+                let stroke = Stroke::new(width * zoom, color(*colour));
+                if *dash {
+                    painter.extend(Shape::dashed_line(&pts, stroke, 5.0 * zoom, 3.0 * zoom));
+                } else {
+                    painter.add(Shape::line(pts, stroke));
+                }
+            }
+            Prim::Area { pts, colour, alpha } => {
+                // The ribbon is not convex, so it is cut into quads.
+                let mut mesh = Mesh::default();
+                let fill = color(*colour).gamma_multiply(*alpha);
+                for p in pts {
+                    mesh.colored_vertex(at(*p), fill);
+                }
+                let n = pts.len() as u32;
+                for i in 0..(n / 2).saturating_sub(1) {
+                    mesh.add_triangle(i, i + 1, n - 1 - i);
+                    mesh.add_triangle(i + 1, n - 2 - i, n - 1 - i);
+                }
+                painter.add(Shape::mesh(mesh));
+            }
+            Prim::Circle { c, r, fill, stroke } => {
+                painter.circle(
+                    at(*c),
+                    r * zoom,
+                    fill.map_or(Color32::TRANSPARENT, color),
+                    Stroke::new(stroke.1 * zoom, color(stroke.0)),
+                );
+            }
+            Prim::Text {
+                pos,
+                anchor,
+                size,
+                colour,
+                text,
+                rotated,
+                bold,
+            } => {
+                let font = if *bold {
+                    display(size * zoom)
+                } else {
+                    FontId::proportional(size * zoom)
+                };
+                let galley = painter.layout_no_wrap(text.clone(), font, color(*colour));
+                let (size, at) = (galley.size(), at(*pos));
+                let back = match anchor {
+                    Anchor::Start => 0.0,
+                    Anchor::Middle => 0.5,
+                    Anchor::End => 1.0,
+                };
+                if *rotated {
+                    // Turned a quarter left, the text runs up from its corner.
+                    let corner = pos2(at.x - size.y / 2.0, at.y + size.x * back);
+                    painter.add(
+                        TextShape::new(corner, galley, color(*colour))
+                            .with_angle(-std::f32::consts::FRAC_PI_2),
+                    );
+                } else {
+                    let corner = pos2(at.x - size.x * back, at.y - size.y / 2.0);
+                    painter.galley(corner, galley, color(*colour));
+                }
+            }
+        }
+    }
+    let near = response.hover_pos().and_then(|pointer| {
+        scene
+            .readouts
+            .iter()
+            .map(|r| (at(r.at).distance(pointer), r))
+            .filter(|(d, _)| *d < 14.0)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+    });
+    match near {
+        Some((_, r)) => {
+            painter.circle_stroke(at(r.at), 7.0 * zoom, Stroke::new(1.0, palette(ui).muted));
+            response.on_hover_text_at_pointer(&r.text)
+        }
+        None => response,
+    }
+}
 
 pub type Series<'a> = &'a [(String, f64, Option<f64>)];
 
@@ -39,16 +172,7 @@ pub fn points(
 
 /// The axis that holds `lo..=hi` (zero included): its ends and the tick step.
 fn axis(lo: f64, hi: f64) -> (f64, f64, f64) {
-    let (lo, hi) = (lo.min(0.0), hi.max(0.0));
-    let span = (hi - lo).max(f64::EPSILON);
-    let rough = span / 4.0;
-    let magnitude = 10f64.powf(rough.log10().floor());
-    let step = [1.0, 2.0, 2.5, 5.0, 10.0]
-        .into_iter()
-        .map(|m| m * magnitude)
-        .find(|s| *s >= rough)
-        .unwrap_or(10.0 * magnitude);
-    ((lo / step).floor() * step, (hi / step).ceil() * step, step)
+    linear_axis(lo.min(0.0), hi.max(0.0), 4.0)
 }
 
 fn tick_label(v: f64) -> String {

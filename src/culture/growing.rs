@@ -4,7 +4,8 @@ use crate::widgets::Needle;
 use egui::{RichText, Ui};
 
 use super::model::{Culture, CultureStatus};
-use super::{Dialog, PassageDraft, create, create_batch, record_passage};
+use super::{Dialog, PassageDraft, counts, create, create_batch, record_passage};
+use crate::attach;
 use crate::format::today;
 use crate::lab::Lab;
 use crate::theme::{self, SP_SM, SP_XS, T_SECTION, Tone};
@@ -45,7 +46,7 @@ pub(super) fn culture_rows(ui: &mut Ui, lab: &Lab, st: &mut UiState) -> bool {
     }
     for culture in cultures {
         let p = theme::palette(ui);
-        let tone = if culture.needs_passage() {
+        let tone = if culture.passage_due(today()) {
             Tone::Warn
         } else {
             status_tone(culture.status)
@@ -115,7 +116,7 @@ pub(super) fn culture(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut 
         return;
     };
 
-    let mut freeze = false;
+    let (mut freeze, mut count) = (false, false);
     widgets::detail(ui, |ui| {
         let culture = &mut lab.cultures[index];
         let focus = st.take_focus(culture.id);
@@ -124,6 +125,7 @@ pub(super) fn culture(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut 
         *dirty |= widgets::record_header(ui, &mut culture.line, "Cell line", focus, |ui| {
             delete = widgets::more_menu(ui, "Remove line");
             freeze = ui.button("Freeze vials").clicked();
+            count = ui.button("Count cells").clicked();
             passage = widgets::primary_button(ui, "Record passage").clicked();
         });
         if delete {
@@ -140,7 +142,7 @@ pub(super) fn culture(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut 
             ),
             (format!("Passage {}", culture.passage), Tone::Neutral),
         ];
-        if culture.needs_passage() {
+        if culture.passage_due(today()) {
             facts.push(("Passage due".to_owned(), Tone::Warn));
         }
         if let Some(date) = culture.mycoplasma {
@@ -221,7 +223,7 @@ pub(super) fn culture(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut 
                     &mut culture.mycoplasma,
                 )
             },
-            |_| false,
+            |ui| every_days(ui, &mut culture.passage_every_days),
         );
 
         widgets::section(ui, "Notes");
@@ -231,10 +233,24 @@ pub(super) fn culture(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut 
             &mut culture.notes,
             5,
         );
+        *dirty |= attach::section(ui, culture.id, &mut culture.attachments, st);
     });
     if freeze {
         create_batch(lab, st, dirty, st.culture.selected);
     }
+    if count {
+        counts::create(lab, st, dirty, st.culture.selected);
+    }
+}
+
+/// The passage schedule; blank means none.
+fn every_days(ui: &mut Ui, value: &mut Option<u16>) -> bool {
+    let mut text = value.map(|days| days.to_string()).unwrap_or_default();
+    if !widgets::text(ui, "Passage every … days", &mut text) {
+        return false;
+    }
+    *value = text.trim().parse().ok().filter(|days| *days > 0);
+    true
 }
 
 pub(super) fn passage_modal(

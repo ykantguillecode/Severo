@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::format::{or_unnamed, today};
 use crate::lab::Id;
+use crate::notebook::model::Attachment;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -50,6 +51,8 @@ pub struct Blot {
     pub lanes: Vec<Lane>,
     pub probes: Vec<Probe>,
     pub notes: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<Attachment>,
 }
 
 impl Default for Blot {
@@ -67,6 +70,7 @@ impl Default for Blot {
             lanes: Vec::new(),
             probes: Vec::new(),
             notes: String::new(),
+            attachments: Vec::new(),
         }
     }
 }

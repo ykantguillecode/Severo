@@ -250,7 +250,7 @@ mod tests {
         assert!(lab.plates.is_empty() && lab.freezes.is_empty());
         assert_eq!(lab.reagents[0].name, "Tris");
         let saved = serde_json::to_value(&lab).unwrap();
-        assert_eq!(saved["schema"], 3);
+        assert_eq!(saved["schema"], SCHEMA);
     }
 
     #[test]
@@ -300,7 +300,7 @@ mod tests {
     /// Every field of every record, so that a change to the file format shows up.
     #[test]
     fn the_lab_file_format_does_not_change() {
-        let fixture = fixture("lab-schema3.json");
+        let fixture = fixture("lab-schema4.json");
         let path = scratch("severo-storage-format");
         save(&load(&fixture).unwrap().unwrap(), &path).unwrap();
         let before = fs::read_to_string(&fixture).unwrap();
@@ -309,8 +309,8 @@ mod tests {
     }
 
     #[test]
-    fn a_v3_file_round_trips_without_loss() {
-        let lab = load(&fixture("lab-schema3.json")).unwrap().unwrap();
+    fn a_v4_file_round_trips_without_loss() {
+        let lab = load(&fixture("lab-schema4.json")).unwrap().unwrap();
         assert!(!lab.blots.is_empty() && lab.plates.iter().any(|p| p.qpcr.is_some()));
         let again = parse(&serde_json::to_string(&lab).unwrap()).unwrap();
         assert_eq!(
@@ -320,33 +320,33 @@ mod tests {
     }
 
     #[test]
-    fn a_v2_file_loads_whole_and_is_saved_as_v3_after_a_copy() {
-        let v2 = fixture("lab-schema2.json");
-        let path = scratch("severo-storage-v2-to-v3");
-        fs::copy(&v2, &path).unwrap();
-        let lab = load(&path).unwrap().unwrap();
-        assert_eq!(lab.schema, SCHEMA);
-        assert!(lab.blots.is_empty());
-        assert!(lab.plates.iter().all(|p| p.qpcr.is_none()));
-        save(&lab, &path).unwrap();
-        let before = fs::read_to_string(&v2).unwrap();
-        let after = fs::read_to_string(&path).unwrap();
-        // Nothing of the old file is lost: it differs only in the schema number.
-        assert_same_lines(&before.replace("\"schema\": 2", "\"schema\": 3"), &after);
-        let kept = backups(&path);
-        assert_eq!(kept.len(), 1);
-        assert_eq!(
-            fs::read_to_string(&kept[0]).unwrap(),
-            fs::read_to_string(&v2).unwrap()
-        );
-        save(&lab, &path).unwrap();
-        assert_eq!(backups(&path).len(), 1, "a v3 file is not copied again");
+    fn older_files_load_whole_and_are_saved_as_v4_after_a_copy() {
+        for old in [2, 3] {
+            let source = fixture(&format!("lab-schema{old}.json"));
+            let path = scratch(&format!("severo-storage-v{old}-to-v4"));
+            fs::copy(&source, &path).unwrap();
+            let lab = load(&path).unwrap().unwrap();
+            assert_eq!(lab.schema, SCHEMA);
+            assert_eq!(lab.blots.is_empty(), old == 2);
+            assert_eq!(lab.plates.iter().all(|p| p.qpcr.is_none()), old == 2);
+            save(&lab, &path).unwrap();
+            let before = fs::read_to_string(&source).unwrap();
+            let after = fs::read_to_string(&path).unwrap();
+            // Nothing of the old file is lost: it differs only in the schema number.
+            let expected = before.replace(&format!("\"schema\": {old}"), "\"schema\": 4");
+            assert_same_lines(&expected, &after);
+            let kept = backups(&path);
+            assert_eq!(kept.len(), 1);
+            assert_eq!(fs::read_to_string(&kept[0]).unwrap(), before);
+            save(&lab, &path).unwrap();
+            assert_eq!(backups(&path).len(), 1, "a v4 file is not copied again");
+        }
     }
 
     #[test]
     fn missing_fields_load_with_their_defaults() {
         let lab = parse(
-            r#"{"timers":[{}],"cultures":[{}],"reagents":[{}],"stocks":[{}],"protocols":[{"run":{}}],"plates":[{}],"freezes":[{"thaws":[{}]}],"notebook":[{}]}"#,
+            r#"{"timers":[{}],"cultures":[{}],"reagents":[{}],"stocks":[{}],"protocols":[{"run":{}}],"plates":[{}],"freezes":[{"thaws":[{}]}],"notebook":[{}],"counts":[{}]}"#,
         )
         .unwrap();
         assert_eq!((lab.name.as_str(), lab.next_id), ("My lab", 1));
@@ -359,6 +359,10 @@ mod tests {
         assert_eq!(lab.protocols[0].run.as_ref().unwrap().step, 0);
         assert_eq!(lab.plates[0].format.label(), "96-well");
         assert_eq!(lab.freezes[0].thaws[0].vials, 1);
+        assert_eq!(
+            (lab.counts[0].squares.len(), lab.counts[0].dilution),
+            (4, 2.0)
+        );
         assert_eq!(lab.notebook[0].status.label(), "Completed");
         assert_eq!(lab.settings.theme.label(), "Follow system");
     }

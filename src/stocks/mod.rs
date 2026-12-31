@@ -8,11 +8,12 @@ use crate::theme::{self, SP_SM};
 use crate::ui_state::{UiState, View};
 use crate::widgets;
 use crate::widgets::{Needle, RowAction};
+use crate::{attach, salas};
 
 /// Never saved.
 #[derive(Default)]
 pub struct State {
-    selected: Option<Id>,
+    pub(crate) selected: Option<Id>,
     kind: Option<StockKind>,
     confirm_delete: Option<Id>,
 }
@@ -55,6 +56,13 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
 
     widgets::list_panel(ui, "stock-list").show(ui, |ui| {
             new_clicked = widgets::list_header(ui, "Strains & stocks", true);
+            if ui
+                .add_enabled(st.store.is_some(), egui::Button::new("Import from Salas…"))
+                .clicked()
+            {
+                salas::pick_import(ui.ctx(), st);
+            }
+            ui.add_space(SP_SM);
             widgets::search(ui, &mut st.search, "Search plasmids, strains, boxes");
             ui.add_space(SP_SM);
 
@@ -216,8 +224,11 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
             ui.ctx().copy_text(stock.location());
         }
 
+        *dirty |= salas::section(ui, stock, st);
+
         widgets::section(ui, "Notes");
         *dirty |= widgets::multiline(ui, "Provenance, sequencing, cautions", &mut stock.notes, 4);
+        *dirty |= attach::section(ui, stock.id, &mut stock.attachments, st);
     });
 
     if let Some(stock_id) = st.stocks.confirm_delete

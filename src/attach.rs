@@ -1,6 +1,6 @@
-//! Attachments on an entry: picked in an async file dialog (so the window
-//! never freezes), copied beside the lab, shown as thumbnails or opened with
-//! the system.
+//! Attachments on a record: picked in an async file dialog (so the window
+//! never freezes) or dropped on the window, copied beside the lab, shown as
+//! thumbnails or opened with the system.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -13,8 +13,8 @@ use std::thread::{self, Thread};
 use egui::{TextureHandle, Ui};
 use severo_core::attachments;
 
-use crate::lab::Id;
-use crate::notebook::model::Note;
+use crate::lab::{Id, Lab};
+use crate::notebook::model::Attachment;
 use crate::theme::{self, SP_SM};
 use crate::ui_state::UiState;
 use crate::widgets;
@@ -24,7 +24,7 @@ const THUMB: u32 = 160;
 /// Never saved.
 #[derive(Default)]
 pub struct State {
-    /// The dialog in flight and the entry it will attach to.
+    /// The dialog in flight and the record it will attach to.
     pending: Option<(Id, Receiver<Vec<PathBuf>>)>,
     thumbs: HashMap<PathBuf, Option<TextureHandle>>,
     error: Option<String>,
@@ -45,7 +45,7 @@ impl Wake for Unpark {
 }
 
 /// Runs a future to completion on this thread; enough for the file dialog.
-fn block_on<F: Future>(future: F) -> F::Output {
+pub(crate) fn block_on<F: Future>(future: F) -> F::Output {
     let mut future = std::pin::pin!(future);
     let waker = Waker::from(Arc::new(Unpark(thread::current())));
     let mut cx = Context::from_waker(&waker);
@@ -57,7 +57,7 @@ fn block_on<F: Future>(future: F) -> F::Output {
     }
 }
 
-fn pick(ctx: &egui::Context) -> Receiver<Vec<PathBuf>> {
+pub(crate) fn pick(ctx: &egui::Context) -> Receiver<Vec<PathBuf>> {
     let (tx, rx) = mpsc::channel();
     let ctx = ctx.clone();
     thread::spawn(move || {
@@ -68,34 +68,58 @@ fn pick(ctx: &egui::Context) -> Receiver<Vec<PathBuf>> {
     rx
 }
 
-/// Hands picked files to the entry they were asked for.
-pub fn collect(
-    lab: &mut crate::lab::Lab,
-    st: &mut UiState,
-    store: Option<&Path>,
-    dirty: &mut bool,
-) {
-    let Some((id, rx)) = &st.notebook.attach.pending else {
+/// Hands picked files to the record they were asked for.
+pub fn collect(lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
+    let Some((id, rx)) = &st.attach.pending else {
         return;
     };
     let id = *id;
     let Ok(files) = rx.try_recv() else { return };
-    st.notebook.attach.pending = None;
-    let (Some(store), Some(note)) = (store, lab.notebook.iter_mut().find(|n| n.id == id)) else {
+    st.attach.pending = None;
+    let (Some(store), Some(list)) = (st.store.as_deref(), lab.attachments_mut(id)) else {
         return;
     };
-    for file in files {
-        match attachments::import(store, &file) {
-            Ok(a) => {
-                note.attachments.push(a);
-                *dirty = true;
-            }
-            Err(e) => st.notebook.attach.error = Some(e),
-        }
-    }
+    let before = list.len();
+    st.attach.error = import(store, list, &files);
+    *dirty |= list.len() > before;
 }
 
-fn open_with_system(ctx: &egui::Context, path: &Path) {
+/// Copies `files` into `store` and lists them; returns what went wrong, if anything.
+pub fn import(store: &Path, list: &mut Vec<Attachment>, files: &[PathBuf]) -> Option<String> {
+    let mut error = None;
+    for file in files {
+        match attachments::import(store, file) {
+            Ok(a) => list.push(a),
+            Err(e) => error = Some(e),
+        }
+    }
+    error
+}
+
+/// Attaches bytes the app made to the notebook entry `note`, as `name`.
+pub fn attach_made(
+    lab: &mut Lab,
+    note: Id,
+    store: &Path,
+    name: &str,
+    bytes: &[u8],
+) -> Result<(), String> {
+    let list = lab
+        .attachments_mut(note)
+        .ok_or("That notebook entry no longer exists.")?;
+    // Imported from a file, so that no existing attachment is overwritten.
+    let dir = std::env::temp_dir().join(format!("severo-figure-{}", std::process::id()));
+    let file = dir.join(name);
+    std::fs::create_dir_all(&dir)
+        .and_then(|()| std::fs::write(&file, bytes))
+        .map_err(|e| format!("Could not write {name}: {e}"))?;
+    let imported = attachments::import(store, &file);
+    let _ = std::fs::remove_dir_all(&dir);
+    list.push(imported?);
+    Ok(())
+}
+
+pub(crate) fn open_with_system(ctx: &egui::Context, path: &Path) {
     let mut url = String::from("file://");
     for c in path.to_string_lossy().chars() {
         match c {
@@ -113,20 +137,31 @@ fn thumbnail(ctx: &egui::Context, path: &Path) -> Option<TextureHandle> {
     Some(ctx.load_texture(path.to_string_lossy(), color, egui::TextureOptions::LINEAR))
 }
 
-/// The attachments list with its "Attach files" button. Returns whether the
-/// entry changed.
-pub fn section(ui: &mut Ui, note: &mut Note, st: &mut UiState, store: Option<&Path>) -> bool {
+/// The attachments list with its "Attach files" button. Takes the files dropped
+/// on the window. Returns whether the record changed.
+pub fn section(ui: &mut Ui, owner: Id, list: &mut Vec<Attachment>, st: &mut UiState) -> bool {
     let mut changed = false;
+    let dropped = std::mem::take(&mut st.dropped);
+    if !dropped.is_empty() {
+        if let Some(store) = &st.store {
+            let before = list.len();
+            st.attach.error = import(store, list, &dropped);
+            changed = list.len() > before;
+        } else {
+            st.notify("Attachments are off in the example lab.");
+        }
+    }
     widgets::section(ui, "Attachments");
-    let busy = st.notebook.attach.pending.is_some();
-    let a = &mut st.notebook.attach;
+    let store = st.store.as_deref();
+    let a = &mut st.attach;
+    let busy = a.pending.is_some();
     ui.horizontal(|ui| {
         let button = ui.add_enabled(
             store.is_some() && !busy,
             egui::Button::new("Attach files…").min_size(egui::vec2(0.0, 28.0)),
         );
         if button.clicked() {
-            a.pending = Some((note.id, pick(ui.ctx())));
+            a.pending = Some((owner, pick(ui.ctx())));
             a.error = None;
         }
         if store.is_none() {
@@ -137,7 +172,7 @@ pub fn section(ui: &mut Ui, note: &mut Note, st: &mut UiState, store: Option<&Pa
         widgets::small(ui, error.clone(), theme::palette(ui).bad);
     }
     let mut remove = None;
-    for (i, attachment) in note.attachments.iter().enumerate() {
+    for (i, attachment) in list.iter().enumerate() {
         let path = store.and_then(|dir| attachments::path(dir, attachment));
         ui.horizontal(|ui| {
             let texture = path
@@ -159,6 +194,9 @@ pub fn section(ui: &mut Ui, note: &mut Note, st: &mut UiState, store: Option<&Pa
             {
                 open_with_system(ui.ctx(), p);
             }
+            if let Some(p) = &path {
+                crate::salas::attachment_button(ui, p, &mut st.salas);
+            }
             if ui
                 .add(egui::Button::new("Remove").min_size(egui::vec2(0.0, 28.0)))
                 .clicked()
@@ -168,10 +206,10 @@ pub fn section(ui: &mut Ui, note: &mut Note, st: &mut UiState, store: Option<&Pa
         });
     }
     if let Some(i) = remove {
-        note.attachments.remove(i);
+        list.remove(i);
         changed = true;
     }
-    if !note.attachments.is_empty() {
+    if !list.is_empty() {
         ui.add_space(SP_SM);
         widgets::caption(
             ui,

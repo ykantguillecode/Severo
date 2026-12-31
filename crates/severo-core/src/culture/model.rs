@@ -1,11 +1,12 @@
 //! Cell lines and frozen vials.
 
 use crate::format::or_unnamed;
-use chrono::NaiveDate;
+use chrono::{Days, NaiveDate};
 use serde::{Deserialize, Serialize};
 
 use crate::format::today;
 use crate::lab::Id;
+use crate::notebook::model::Attachment;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -24,6 +25,11 @@ pub struct Culture {
     pub mycoplasma: Option<NaiveDate>,
     pub status: CultureStatus,
     pub notes: String,
+    /// Passage schedule; `None` when the line has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub passage_every_days: Option<u16>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<Attachment>,
 }
 
 impl Default for Culture {
@@ -43,6 +49,8 @@ impl Default for Culture {
             mycoplasma: None,
             status: CultureStatus::Growing,
             notes: String::new(),
+            passage_every_days: None,
+            attachments: Vec::new(),
         }
     }
 }
@@ -56,13 +64,25 @@ impl Culture {
     }
 
     pub fn needs_passage(&self) -> bool {
-        if matches!(
+        self.passable()
+            && (self.status == CultureStatus::ReadyToSplit || self.confluency >= Self::PASSAGE_FROM)
+    }
+
+    /// [`Self::needs_passage`], or the schedule says so on `on`.
+    pub fn passage_due(&self, on: NaiveDate) -> bool {
+        let scheduled = self.passage_every_days.is_some_and(|days| {
+            self.last_split
+                .checked_add_days(Days::new(days.into()))
+                .is_some_and(|due| on >= due)
+        });
+        self.needs_passage() || (self.passable() && scheduled)
+    }
+
+    fn passable(&self) -> bool {
+        !matches!(
             self.status,
             CultureStatus::Frozen | CultureStatus::Contaminated
-        ) {
-            return false;
-        }
-        self.status == CultureStatus::ReadyToSplit || self.confluency >= Self::PASSAGE_FROM
+        )
     }
 
     pub fn feed_age_days(&self) -> i64 {
@@ -187,6 +207,19 @@ impl FreezeBatch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_scheduled_passage_falls_due_on_the_day() {
+        let mut culture = Culture {
+            passage_every_days: Some(3),
+            ..Culture::default()
+        };
+        let split = culture.last_split;
+        assert!(!culture.passage_due(split + Days::new(2)));
+        assert!(culture.passage_due(split + Days::new(3)));
+        culture.status = CultureStatus::Frozen;
+        assert!(!culture.passage_due(split + Days::new(3)));
+    }
 
     #[test]
     fn vials_cannot_be_overdrawn() {

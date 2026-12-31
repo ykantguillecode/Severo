@@ -1,5 +1,6 @@
 //! Cell culture: passage, confluency, feeding and the frozen vial log.
 
+mod counts;
 mod frozen;
 mod growing;
 pub use severo_core::culture::model;
@@ -22,6 +23,7 @@ pub enum CultureTab {
     #[default]
     Growing,
     Frozen,
+    Counts,
 }
 
 #[derive(Clone, Debug)]
@@ -44,6 +46,7 @@ pub enum Dialog {
     Thaw(ThawDraft),
     DeleteLine(Id),
     DeleteBatch(Id),
+    DeleteCount(Id),
     /// Batch and position of the thaw in it.
     RemoveThaw(Id, usize),
 }
@@ -54,6 +57,7 @@ pub struct State {
     tab: CultureTab,
     selected: Option<Id>,
     selected_batch: Option<Id>,
+    selected_count: Option<Id>,
     dialog: Option<Dialog>,
 }
 
@@ -65,6 +69,7 @@ impl State {
     pub fn clear_selection(&mut self) {
         self.selected = None;
         self.selected_batch = None;
+        self.selected_count = None;
         self.dialog = None;
     }
 }
@@ -73,6 +78,12 @@ pub fn open(st: &mut UiState, id: Id) {
     st.view = View::Culture;
     st.culture.tab = CultureTab::Growing;
     st.culture.selected = Some(id);
+}
+
+pub fn open_count(st: &mut UiState, id: Id) {
+    st.view = View::Culture;
+    st.culture.tab = CultureTab::Counts;
+    st.culture.selected_count = Some(id);
 }
 
 pub fn create(lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
@@ -172,10 +183,17 @@ pub fn show(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
         || lab.freezes.iter().max_by_key(|b| b.frozen).map(|b| b.id),
     );
 
+    widgets::ensure_selected(
+        &mut st.culture.selected_count,
+        |id| lab.counts.iter().any(|c| c.id == id),
+        || lab.counts.iter().max_by_key(|c| c.at).map(|c| c.id),
+    );
+
     list(ui, lab, st, dirty);
     match st.culture.tab {
         CultureTab::Growing => culture(ui, lab, st, dirty),
         CultureTab::Frozen => batch(ui, lab, st, dirty),
+        CultureTab::Counts => counts::detail(ui, lab, st, dirty),
     }
     dialogs(ui, lab, st, dirty);
 }
@@ -190,6 +208,7 @@ fn list(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
             &[
                 (CultureTab::Growing, "In culture"),
                 (CultureTab::Frozen, "Frozen vials"),
+                (CultureTab::Counts, "Cell counts"),
             ],
         );
         ui.add_space(SP_SM);
@@ -199,6 +218,7 @@ fn list(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
             match st.culture.tab {
                 CultureTab::Growing => "Search lines, media",
                 CultureTab::Frozen => "Search lines, locations",
+                CultureTab::Counts => "Search samples",
             },
         );
         ui.add_space(SP_SM);
@@ -207,12 +227,14 @@ fn list(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
             .show(ui, |ui| match st.culture.tab {
                 CultureTab::Growing => new_clicked |= culture_rows(ui, lab, st),
                 CultureTab::Frozen => batch_rows(ui, lab, st),
+                CultureTab::Counts => new_clicked |= counts::rows(ui, lab, st),
             });
     });
     if new_clicked {
         match st.culture.tab {
             CultureTab::Growing => create(lab, st, dirty),
             CultureTab::Frozen => create_batch(lab, st, dirty, None),
+            CultureTab::Counts => counts::create(lab, st, dirty, None),
         }
     }
 }
@@ -253,6 +275,22 @@ fn dialogs(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
                     && index < batch.thaws.len()
                 {
                     batch.thaws.remove(index);
+                    *dirty = true;
+                }
+                st.culture.dialog = None;
+            }
+        }
+        Dialog::DeleteCount(count_id) => {
+            if let Some(confirmed) = widgets::confirm(
+                ui.ctx(),
+                "delete-count",
+                "Delete this count?",
+                "Its squares and notes will be removed. Growth curves keep its value. This cannot be undone.",
+                "Delete count",
+            ) {
+                if confirmed {
+                    lab.delete_count(count_id);
+                    st.culture.selected_count = None;
                     *dirty = true;
                 }
                 st.culture.dialog = None;

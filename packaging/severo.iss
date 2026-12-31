@@ -30,8 +30,8 @@ Source: "..\LICENSE"; DestDir: "{app}"
 Source: "..\assets\fonts\LICENSE.txt"; DestDir: "{app}"; DestName: "LICENSE-Inter.txt"
 
 [Icons]
-Name: "{autoprograms}\Severo"; Filename: "{app}\severo.exe"; IconFilename: "{app}\severo.ico"
-Name: "{autodesktop}\Severo"; Filename: "{app}\severo.exe"; IconFilename: "{app}\severo.ico"; Tasks: desktopicon
+Name: "{autoprograms}\Severo"; Filename: "{app}\severo.exe"; IconFilename: "{app}\severo.ico"; AppUserModelID: "ykantguillecode.Severo"
+Name: "{autodesktop}\Severo"; Filename: "{app}\severo.exe"; IconFilename: "{app}\severo.ico"; AppUserModelID: "ykantguillecode.Severo"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\severo.exe"; Description: "{cm:LaunchProgram,Severo}"; Flags: nowait postinstall skipifsilent

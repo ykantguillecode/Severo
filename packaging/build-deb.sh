@@ -38,7 +38,7 @@ Architecture: $arch
 Maintainer: $maintainer
 Installed-Size: $(du -sk "$stage" | cut -f1)
 Depends: libc6 (>= $glibc), libgcc-s1, libx11-6, libx11-xcb1, libxcb1, libxcursor1, libxi6, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libwayland-egl1, libegl1, libgl1, libfontconfig1
-Recommends: libvulkan1, mesa-vulkan-drivers, xdg-utils
+Recommends: libvulkan1, mesa-vulkan-drivers, xdg-utils, notification-daemon
 Description: local lab notebook and bench tools
  A single-file lab notebook for protocols, cell cultures, reagent
  inventory, strains, bench timers and calculators. Everything is kept

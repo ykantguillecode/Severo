@@ -2,10 +2,6 @@
 
 pub use severo_core::notebook::model;
 
-mod attach;
-
-use std::path::Path;
-
 use crate::format::short_date;
 use crate::lab::{Id, Lab};
 use crate::notebook::model::{Note, NoteStatus};
@@ -13,7 +9,7 @@ use crate::theme::{self, SP_SM, Tone};
 use crate::ui_state::{UiState, View};
 use crate::widgets;
 use crate::widgets::{Needle, RowAction};
-use crate::{blots, plates};
+use crate::{attach, blots, plates};
 
 fn status_tone(status: NoteStatus) -> Tone {
     match status {
@@ -30,12 +26,11 @@ pub struct State {
     selected: Option<Id>,
     status: Option<NoteStatus>,
     confirm_delete: Option<Id>,
-    attach: attach::State,
 }
 
 impl State {
     pub fn modal_open(&self) -> bool {
-        self.confirm_delete.is_some() || self.attach.modal_open()
+        self.confirm_delete.is_some()
     }
 
     pub fn clear_selection(&mut self) {
@@ -105,14 +100,7 @@ impl Record {
     }
 }
 
-pub fn show(
-    ui: &mut egui::Ui,
-    lab: &mut Lab,
-    st: &mut UiState,
-    dirty: &mut bool,
-    store: Option<&Path>,
-) {
-    attach::collect(lab, st, store, dirty);
+pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
     widgets::ensure_selected(
         &mut st.notebook.selected,
         |id| lab.notebook.iter().any(|n| n.id == id),
@@ -336,7 +324,7 @@ pub fn show(
                     .hint_text("Conditions, observations, numbers, what you will do next…"),
             )
             .changed();
-        *dirty |= attach::section(ui, note, st, store);
+        *dirty |= attach::section(ui, note.id, &mut note.attachments, st);
     });
 
     if let Some(plate) = open_plate {

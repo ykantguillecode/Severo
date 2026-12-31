@@ -102,6 +102,26 @@ pub(crate) fn keys_plain(h: &mut H<'_>, key: Key) {
     h.run_steps(3);
 }
 
+#[derive(Debug)]
+pub(crate) struct Dropped(pub(crate) PathBuf);
+
+impl egui::DroppedFile for Dropped {
+    fn path(&self) -> &Path {
+        &self.0
+    }
+
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        std::fs::read(&self.0).map_err(|e| e.to_string())
+    }
+}
+
+/// Drops the file at `path` on the window.
+pub(crate) fn drop_file(h: &mut H<'_>, path: &Path) {
+    let file = std::sync::Arc::new(Dropped(path.to_path_buf()));
+    h.input_mut().dropped_files.push(file);
+    h.run_steps(3);
+}
+
 pub(crate) fn settle(h: &mut H<'_>) {
     std::thread::sleep(Duration::from_millis(1100));
     h.run_steps(2);

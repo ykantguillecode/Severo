@@ -8,12 +8,13 @@ use crate::lab::{Accent, Area, Lab, Settings, ThemeChoice};
 use crate::storage;
 use crate::theme::{SP_SM, T_LABEL};
 use crate::ui_state::{AppDialog, UiState};
-use crate::widgets;
+use crate::{salas, widgets};
 
 /// What only the app can do, because it needs the open file.
 pub enum Request {
     Save,
     ExportBackup,
+    TestNotification,
 }
 
 pub fn show(
@@ -85,6 +86,32 @@ pub fn show(
                 ui.end_row();
             }
         });
+
+        widgets::section(ui, "Notifications");
+        *dirty |= ui
+            .checkbox(
+                &mut lab.settings.notifications,
+                "Notify when a timer ends and once a day about what is due",
+            )
+            .changed();
+        widgets::caption(
+            ui,
+            "Timers also ring with Severo closed; the daily summary needs it open.",
+        );
+        ui.add_space(SP_SM);
+        if ui.button("Send a test notification").clicked() {
+            request = Some(Request::TestNotification);
+        }
+
+        widgets::section(ui, "Salas");
+        *dirty |= widgets::text(
+            ui,
+            "Salas program (blank = automatic)",
+            &mut lab.settings.salas_path,
+        );
+        if ui.button("Choose the Salas program…").clicked() {
+            salas::pick_program(ui.ctx(), st);
+        }
 
         widgets::section(ui, "Help");
         ui.horizontal_wrapped(|ui| {

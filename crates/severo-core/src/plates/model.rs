@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::format::today;
 use crate::lab::Id;
+use crate::notebook::model::Attachment;
 
 /// How many well group colours `colours` defines.
 pub const WELL_COLOURS: u8 = 8;
@@ -241,6 +242,8 @@ pub struct Plate {
     pub qpcr: Option<Qpcr>,
     /// Only assigned wells, unique by position, row-major.
     pub wells: Vec<Well>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<Attachment>,
 }
 
 impl Default for Plate {
@@ -254,6 +257,7 @@ impl Default for Plate {
             notes: String::new(),
             qpcr: None,
             wells: Vec::new(),
+            attachments: Vec::new(),
         }
     }
 }
@@ -367,6 +371,7 @@ impl Plate {
             name: format!("{} (copy)", self.display_name()),
             date: today(),
             note_id: None,
+            attachments: Vec::new(),
             ..self.clone()
         };
         for well in &mut copy.wells {

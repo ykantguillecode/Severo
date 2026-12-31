@@ -3,7 +3,9 @@
 use chrono::Local;
 
 use crate::blots::model::{Blot, Lane, Probe};
+use crate::counts::{CellCount, SquareCount};
 use crate::culture::model::{Culture, CultureStatus, FreezeBatch, Thaw};
+use crate::growth::model::{COLOURS, GrowthCurve, GrowthPoint, GrowthSeries};
 use crate::inventory::model::{Antibody, AntibodyRole, Reagent};
 use crate::lab::Lab;
 use crate::notebook::model::{Attachment, Note, NoteStatus};
@@ -132,6 +134,7 @@ pub fn lab() -> Lab {
             status: CultureStatus::Growing,
             notes: "Mycoplasma negative on the last test. Keep below P20 for imaging experiments."
                 .to_owned(),
+            ..Culture::default()
         },
     );
 
@@ -149,7 +152,8 @@ pub fn lab() -> Lab {
         mycoplasma: Some(ago(30)),
         status: CultureStatus::ReadyToSplit,
         notes: "Used for the pEGFP-N1 transfection. Do not let the monolayer overgrow — detaches easily.".to_owned(),
-    });
+..Culture::default()
+});
 
     push_culture(
         &mut lab,
@@ -168,6 +172,7 @@ pub fn lab() -> Lab {
             mycoplasma: None,
             status: CultureStatus::Growing,
             notes: "Low passage. Coat flasks with 0.1% gelatin. Do not split beyond P8.".to_owned(),
+            ..Culture::default()
         },
     );
 
@@ -299,6 +304,7 @@ pub fn lab() -> Lab {
             position: "A4".to_owned(),
             stored: ago(140),
             notes: "Midiprep concentration 420 ng/µL. Working aliquot at 4 °C.".to_owned(),
+            ..Stock::default()
         },
     );
 
@@ -316,6 +322,7 @@ pub fn lab() -> Lab {
             position: "C2".to_owned(),
             stored: ago(200),
             notes: "Glycerol stock 20%. Competent cells prepared monthly.".to_owned(),
+            ..Stock::default()
         },
     );
 
@@ -333,6 +340,7 @@ pub fn lab() -> Lab {
             position: "D5".to_owned(),
             stored: ago(260),
             notes: String::new(),
+            ..Stock::default()
         },
     );
 
@@ -350,6 +358,7 @@ pub fn lab() -> Lab {
             position: "A1".to_owned(),
             stored: ago(90),
             notes: "P12, 1 × 10⁶ cells per vial, 10% DMSO, slow freeze.".to_owned(),
+            ..Stock::default()
         },
     );
 
@@ -451,7 +460,76 @@ pub fn lab() -> Lab {
     }
     lab.next_id = next;
 
+    if let Some(hek) = lab.cultures.iter_mut().find(|c| c.line == "HEK293T") {
+        hek.passage_every_days = Some(3);
+    }
+
+    let mut growth = demo_growth(&mut lab, ago(5));
+    link_counts(&mut lab, &mut growth, now);
+    lab.growth.push(growth);
+
     lab
+}
+
+/// HeLa with and without a drug, three replicates a day for five days.
+fn demo_growth(lab: &mut Lab, day: chrono::NaiveDate) -> GrowthCurve {
+    let culture_id = lab.cultures.iter().find(|c| c.line == "HeLa").map(|c| c.id);
+    let mut series = |name: &str, colour, means: [f64; 6]| GrowthSeries {
+        id: lab.new_id(),
+        name: name.to_owned(),
+        colour,
+        points: means
+            .iter()
+            .enumerate()
+            .flat_map(|(i, mean)| {
+                [0.9, 1.02, 1.08].map(|spread| GrowthPoint {
+                    hours: i as f64 * 24.0,
+                    value: (mean * spread).round(),
+                    count_id: None,
+                })
+            })
+            .collect(),
+        window: None,
+    };
+    let series = vec![
+        series(
+            "Control",
+            COLOURS[0],
+            [5.0e4, 6.4e4, 1.4e5, 3.0e5, 6.2e5, 8.4e5],
+        ),
+        series(
+            "Drug 10 µM",
+            COLOURS[1],
+            [5.0e4, 5.5e4, 8.2e4, 1.25e5, 1.9e5, 2.6e5],
+        ),
+    ];
+    GrowthCurve {
+        id: lab.new_id(),
+        name: "HeLa growth, drug A".to_owned(),
+        date: day,
+        culture_id,
+        series,
+        ..GrowthCurve::default()
+    }
+}
+
+/// The control's last day comes from three hemocytometer counts, made now.
+fn link_counts(lab: &mut Lab, growth: &mut GrowthCurve, now: chrono::DateTime<Local>) {
+    growth.start = Some(now - chrono::Duration::hours(120));
+    let live = [[38, 37, 39, 37], [43, 42, 44, 42], [46, 44, 46, 45]];
+    let last = growth.series[0].points.iter_mut().rev().take(3).rev();
+    for (i, (point, live)) in last.zip(live).enumerate() {
+        let id = lab.new_id();
+        lab.counts.push(CellCount {
+            id,
+            at: now,
+            sample: format!("HeLa control, flask {}", i + 1),
+            culture_id: growth.culture_id,
+            squares: live.map(|live| SquareCount { live, dead: 2 }).to_vec(),
+            ..CellCount::default()
+        });
+        point.count_id = Some(id);
+    }
 }
 
 /// 2 targets (GAPDH is the reference) x control, treated and NTC, in triplicate.

@@ -15,7 +15,7 @@ use crate::notebook::model::{Note, NoteStatus};
 use crate::theme::{self, SP_MD, SP_SM, SP_XL, Tone};
 use crate::ui_state::{AppDialog, UiState, View};
 use crate::widgets;
-use crate::{blots, culture, inventory, notebook, plates, protocols};
+use crate::{attach, blots, culture, growth, images, inventory, notebook, plates, protocols};
 
 /// Which day is shown, and the entry being typed. Never saved.
 #[derive(Default)]
@@ -67,6 +67,8 @@ fn collect_alerts(lab: &Lab) -> Vec<Alert> {
         }
         if culture.needs_passage() {
             issues.push(format!("{}% confluent — passage now", culture.confluency));
+        } else if culture.passage_due(today()) {
+            issues.push("passage due by schedule".to_owned());
         }
         if culture.status == CultureStatus::Starved {
             issues.push("medium exhausted".to_owned());
@@ -147,7 +149,33 @@ fn open(st: &mut UiState, target: Target) {
     }
 }
 
+/// An entry on the chosen day holding the files dropped on the overview.
+fn file_entry(lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
+    let files = std::mem::take(&mut st.dropped);
+    let Some(store) = &st.store else {
+        st.notify("Attachments are off in the example lab.");
+        return;
+    };
+    let mut note = Note {
+        date: st.today.day(),
+        ..Note::default()
+    };
+    let error = attach::import(store, &mut note.attachments, &files);
+    if let Some(first) = note.attachments.first() {
+        note.title = first.name.clone();
+        note.id = lab.new_id();
+        lab.notebook.push(note);
+        *dirty = true;
+    }
+    if let Some(error) = error {
+        st.notify(error);
+    }
+}
+
 pub fn show(ui: &mut Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool) {
+    if !st.dropped.is_empty() {
+        file_entry(lab, st, dirty);
+    }
     widgets::page(ui, 1120.0, |ui| {
         let alerts = collect_alerts(lab);
         let day = st.today.day();
@@ -418,6 +446,55 @@ fn day_view(ui: &mut Ui, lab: &Lab, st: &mut UiState) {
         .clicked()
         {
             blots::open(st, blot.id);
+        }
+    }
+    for c in &day.counts {
+        let meta = c.result().map_or_else(
+            || "Cell count".to_owned(),
+            |r| format!("Cell count · {:.2e} cells/mL", r.live_per_ml),
+        );
+        if widgets::list_item(
+            ui,
+            ("day-count", c.id),
+            c.display_name(),
+            &meta,
+            None,
+            false,
+        )
+        .clicked()
+        {
+            st.search.clear();
+            culture::open_count(st, c.id);
+        }
+    }
+    for image in &day.images {
+        if widgets::list_item(
+            ui,
+            ("day-image", image.id),
+            image.display_name(),
+            &format!("Image · {}", image.purpose.label()),
+            None,
+            false,
+        )
+        .clicked()
+        {
+            st.search.clear();
+            images::open(st, image.id);
+        }
+    }
+    for curve in &day.growth {
+        if widgets::list_item(
+            ui,
+            ("day-growth", curve.id),
+            curve.display_name(),
+            "Growth curve",
+            None,
+            false,
+        )
+        .clicked()
+        {
+            st.search.clear();
+            growth::open(st, curve.id);
         }
     }
     for batch in &day.frozen {

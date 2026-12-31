@@ -5,7 +5,7 @@ mod dilution;
 mod ligation;
 mod molarity;
 mod nucleic;
-mod parts;
+pub(crate) mod parts;
 mod pcr;
 mod primer;
 mod seeding;

@@ -345,8 +345,8 @@ mod tests {
 
     #[test]
     fn a_newer_schema_is_refused() {
-        let error = assert_left_untouched("schema", r#"{"schema": 4, "name": "future"}"#);
-        assert!(error.contains("schema 4"), "{error}");
+        let error = assert_left_untouched("schema", r#"{"schema": 5, "name": "future"}"#);
+        assert!(error.contains("schema 5"), "{error}");
     }
 
     #[test]

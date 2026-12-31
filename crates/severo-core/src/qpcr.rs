@@ -5,6 +5,7 @@
 use crate::plates::model::{
     Plate, PlateFormat, Pos, Qpcr, QpcrMix, WELL_COLOURS, Well, WellTask, well_name,
 };
+use crate::stats::{mean, sd};
 
 /// Rule-of-thumb thresholds behind the warnings.
 pub const EFFICIENCY_MIN: f64 = 0.90;
@@ -199,21 +200,6 @@ pub fn master_mixes(plate: &Plate) -> Result<Vec<TargetMix>, String> {
         .into_iter()
         .map(|(t, n)| master_mix(&qpcr.mix, t, n))
         .collect()
-}
-
-// ----------------------------------------------------------- statistics
-
-fn mean(v: &[f64]) -> f64 {
-    v.iter().sum::<f64>() / v.len() as f64
-}
-
-/// Sample SD (n - 1); `None` below two values.
-fn sd(v: &[f64]) -> Option<f64> {
-    if v.len() < 2 {
-        return None;
-    }
-    let m = mean(v);
-    Some((v.iter().map(|x| (x - m).powi(2)).sum::<f64>() / (v.len() - 1) as f64).sqrt())
 }
 
 /// Wells that count: not excluded, with a Ct.

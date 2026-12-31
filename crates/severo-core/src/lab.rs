@@ -1,12 +1,16 @@
 //! The lab: everything that is persisted as JSON in one file.
 
-use crate::format::or_unnamed;
+use crate::format::{or_unnamed, today};
+use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
 use crate::blots::model::Blot;
+use crate::counts::CellCount;
 use crate::culture::model::{Culture, FreezeBatch};
+use crate::growth::model::GrowthCurve;
+use crate::images::ImageRecord;
 use crate::inventory::model::Reagent;
-use crate::notebook::model::Note;
+use crate::notebook::model::{Attachment, Note};
 use crate::plates::model::Plate;
 use crate::protocols::model::Protocol;
 use crate::stocks::model::Stock;
@@ -16,9 +20,10 @@ pub type Id = u64;
 
 /// Highest lab file schema this build can read and write.
 /// 2 added plates and freeze batches. 3 added blots, antibodies, qPCR plates and
-/// note attachments. Newer files are refused; the released 0.1.0-alpha has no
+/// note attachments. 4 added attachments on plates, blots, cultures and stocks,
+/// cell counts, passage schedules, growth curves, images and notifications. Newer files are refused; the released 0.1.0-alpha has no
 /// such check and drops both on its next save.
-pub const SCHEMA: u32 = 3;
+pub const SCHEMA: u32 = 4;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -151,10 +156,23 @@ pub struct Settings {
     /// No transitions at all.
     #[serde(skip_serializing_if = "is_default")]
     pub reduce_motion: bool,
+    /// System notifications for timers and what is due.
+    #[serde(skip_serializing_if = "is_true")]
+    pub notifications: bool,
+    /// The last day whose daily summary was sent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_digest: Option<NaiveDate>,
+    /// The Salas program; blank finds it where it is usually installed.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub salas_path: String,
 }
 
 fn is_default<T: Default + PartialEq>(value: &T) -> bool {
     *value == T::default()
+}
+
+fn is_true(value: &bool) -> bool {
+    *value
 }
 
 fn is_one(scale: &f32) -> bool {
@@ -169,6 +187,9 @@ impl Default for Settings {
             scale: 1.0,
             areas: Areas::default(),
             reduce_motion: false,
+            notifications: true,
+            last_digest: None,
+            salas_path: String::new(),
         }
     }
 }
@@ -198,6 +219,12 @@ pub struct Lab {
     pub freezes: Vec<FreezeBatch>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub blots: Vec<Blot>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub counts: Vec<CellCount>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub growth: Vec<GrowthCurve>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<ImageRecord>,
     pub next_id: Id,
     pub settings: Settings,
 }
@@ -216,6 +243,9 @@ impl Default for Lab {
             plates: Vec::new(),
             freezes: Vec::new(),
             blots: Vec::new(),
+            counts: Vec::new(),
+            growth: Vec::new(),
+            images: Vec::new(),
             next_id: 1,
             settings: Settings::default(),
         }
@@ -242,12 +272,77 @@ impl Lab {
             && self.plates.is_empty()
             && self.freezes.is_empty()
             && self.blots.is_empty()
+            && self.counts.is_empty()
+            && self.growth.is_empty()
+            && self.images.is_empty()
+    }
+
+    pub fn count(&self, id: Id) -> Option<&CellCount> {
+        self.counts.iter().find(|c| c.id == id)
+    }
+
+    /// Removes a cell count. Growth points that read it keep its hours and value.
+    pub fn delete_count(&mut self, id: Id) {
+        let mut growth = std::mem::take(&mut self.growth);
+        for curve in &mut growth {
+            let zero = curve.time_zero(self);
+            let linked = |p: &crate::growth::model::GrowthPoint| p.count_id == Some(id);
+            if !curve.series.iter().any(|s| s.points.iter().any(linked)) {
+                continue;
+            }
+            let resolved: Vec<Vec<(f64, f64)>> = curve
+                .series
+                .iter()
+                .map(|s| {
+                    s.points
+                        .iter()
+                        .map(|p| curve.resolve(p, self, zero))
+                        .collect()
+                })
+                .collect();
+            // Kept, or the other linked points would move if this count set it.
+            curve.start = zero;
+            for (series, values) in curve.series.iter_mut().zip(resolved) {
+                for (point, (hours, value)) in series.points.iter_mut().zip(values) {
+                    if point.count_id == Some(id) {
+                        (point.hours, point.value, point.count_id) = (hours, value, None);
+                    }
+                }
+            }
+        }
+        self.growth = growth;
+        self.counts.retain(|c| c.id != id);
+    }
+
+    /// Removes an image record; its files stay, and counts made from it too.
+    pub fn delete_image(&mut self, id: Id) {
+        self.images.retain(|i| i.id != id);
+        for count in &mut self.counts {
+            if count.image_id == Some(id) {
+                count.image_id = None;
+            }
+        }
     }
 
     pub fn notes_newest_first(&self) -> Vec<&Note> {
         let mut notes: Vec<&Note> = self.notebook.iter().collect();
         notes.sort_by_key(|n| std::cmp::Reverse((n.date, n.created)));
         notes
+    }
+
+    /// The attachments of whichever record has `id`; ids are unique across the lab.
+    pub fn attachments_mut(&mut self, id: Id) -> Option<&mut Vec<Attachment>> {
+        let notes = self.notebook.iter_mut().map(|r| (r.id, &mut r.attachments));
+        let plates = self.plates.iter_mut().map(|r| (r.id, &mut r.attachments));
+        let blots = self.blots.iter_mut().map(|r| (r.id, &mut r.attachments));
+        let cultures = self.cultures.iter_mut().map(|r| (r.id, &mut r.attachments));
+        let stocks = self.stocks.iter_mut().map(|r| (r.id, &mut r.attachments));
+        notes
+            .chain(plates)
+            .chain(blots)
+            .chain(cultures)
+            .chain(stocks)
+            .find_map(|(owner, list)| (owner == id).then_some(list))
     }
 
     /// Removes a notebook entry and the links that pointed at it.
@@ -261,6 +356,16 @@ impl Lab {
         for blot in &mut self.blots {
             if blot.note_id == Some(id) {
                 blot.note_id = None;
+            }
+        }
+        for curve in &mut self.growth {
+            if curve.note_id == Some(id) {
+                curve.note_id = None;
+            }
+        }
+        for image in &mut self.images {
+            if image.note_id == Some(id) {
+                image.note_id = None;
             }
         }
     }
@@ -288,7 +393,7 @@ impl Lab {
         }
     }
 
-    /// Removes a culture. Its frozen vials are physical, so the batches stay.
+    /// Removes a culture. Its frozen vials are physical, so the batches stay, as do its counts.
     pub fn delete_culture(&mut self, id: Id) {
         self.cultures.retain(|c| c.id != id);
         for batch in &mut self.freezes {
@@ -296,10 +401,24 @@ impl Lab {
                 batch.culture_id = None;
             }
         }
+        for count in &mut self.counts {
+            if count.culture_id == Some(id) {
+                count.culture_id = None;
+            }
+        }
+        for curve in &mut self.growth {
+            if curve.culture_id == Some(id) {
+                curve.culture_id = None;
+            }
+        }
     }
 
     pub fn needs_passage(&self) -> usize {
-        self.cultures.iter().filter(|c| c.needs_passage()).count()
+        let today = today();
+        self.cultures
+            .iter()
+            .filter(|c| c.passage_due(today))
+            .count()
     }
 
     pub fn low_stock(&self) -> usize {
@@ -330,13 +449,55 @@ mod tests {
         let mut lab = crate::demo::lab();
         let note = lab.plates[0].note_id.unwrap();
         let culture = lab.freezes[0].culture_id.unwrap();
+        lab.counts.push(crate::counts::CellCount {
+            culture_id: Some(culture),
+            ..Default::default()
+        });
         lab.delete_note(note);
         lab.delete_culture(culture);
+        assert_eq!(lab.counts.last().unwrap().culture_id, None);
         assert_eq!(
             (lab.plates[0].note_id, lab.freezes[0].culture_id),
             (None, None)
         );
         assert_eq!(lab.freezes.len(), 2);
+    }
+
+    #[test]
+    fn a_linked_point_follows_its_count_and_survives_its_deletion() {
+        use crate::counts::{CellCount, SquareCount};
+        use crate::growth::model::{GrowthCurve, GrowthPoint, GrowthSeries};
+
+        let now = chrono::Local::now();
+        let count = |id, hours, live| CellCount {
+            id,
+            at: now + chrono::Duration::hours(hours),
+            squares: vec![SquareCount { live, dead: 0 }],
+            ..CellCount::default()
+        };
+        let linked = |id| GrowthPoint {
+            count_id: Some(id),
+            ..GrowthPoint::default()
+        };
+        let mut lab = Lab {
+            counts: vec![count(1, 0, 10), count(2, 24, 20)],
+            growth: vec![GrowthCurve {
+                series: vec![GrowthSeries {
+                    points: vec![linked(1), linked(2)],
+                    ..GrowthSeries::default()
+                }],
+                ..GrowthCurve::default()
+            }],
+            ..Lab::default()
+        };
+        let data = |lab: &Lab| lab.growth[0].data(&lab.growth[0].series[0], lab);
+        assert_eq!(data(&lab), [(0.0, 2e5), (24.0, 4e5)]);
+        lab.counts[1].squares[0].live = 30;
+        assert_eq!(data(&lab), [(0.0, 2e5), (24.0, 6e5)]);
+        lab.delete_count(1);
+        lab.delete_count(2);
+        assert_eq!(data(&lab), [(0.0, 2e5), (24.0, 6e5)]);
+        assert!(lab.counts.is_empty());
     }
 
     #[test]

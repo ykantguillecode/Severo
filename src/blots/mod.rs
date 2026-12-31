@@ -10,6 +10,7 @@ pub use severo_core::blots::{calc, model};
 
 use egui::Ui;
 
+use crate::attach;
 use crate::format::{count, short_date};
 use crate::lab::{Id, Lab};
 use crate::notebook;
@@ -225,6 +226,7 @@ fn detail(ui: &mut Ui, lab: &mut Lab, index: usize, st: &mut UiState, dirty: &mu
 
     widgets::section(ui, "Notes");
     *dirty |= widgets::multiline(ui, "Blot notes", &mut blot.notes, 3);
+    *dirty |= attach::section(ui, blot.id, &mut blot.attachments, st);
 
     if add_probe {
         let probe_id = lab.new_id();

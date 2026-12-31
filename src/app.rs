@@ -1,6 +1,7 @@
 //! Application shell: top bar, menus, navigation, autosave, status line.
 
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver};
 use std::time::Instant;
 
 use chrono::Local;
@@ -10,6 +11,7 @@ use crate::calculators::{self, CalcTab};
 use crate::format::format_time;
 use crate::lab::{Settings, ThemeChoice};
 use crate::motion;
+use crate::notify::{self, Notifier};
 use crate::session::{SaveStatus, Session};
 use crate::snapshot::Snapshot;
 use crate::theme::{self, Tone};
@@ -17,7 +19,8 @@ use crate::ui_state::{AppDialog, MOD, Shortcut, UiState, View};
 use crate::widgets;
 use crate::window::{self, ResizeDrag};
 use crate::{
-    blots, culture, dashboard, inventory, notebook, plates, protocols, settings, stocks, timers,
+    attach, blots, culture, dashboard, growth, images, inventory, notebook, plates, protocols,
+    salas, settings, stocks, timers,
 };
 
 #[derive(Default)]
@@ -44,6 +47,10 @@ pub struct Severo {
     quit_unsaved: bool,
     snapshot: Option<Snapshot>,
     resize: Option<ResizeDrag>,
+    /// Only a real window on a writable lab rings.
+    notifier: Option<Notifier>,
+    /// The test notification in flight.
+    test_notification: Option<Receiver<Result<(), String>>>,
 }
 
 impl Severo {
@@ -63,6 +70,14 @@ impl Severo {
         theme::apply(&cc.egui_ctx, &app.session.lab.settings);
         app.applied_look = Some(app.session.lab.settings.clone());
         app.snapshot = launch.snapshot.map(Snapshot::new);
+        if app.snapshot.is_none() && app.session.writable() {
+            // Whatever was waiting for this lab stands down.
+            let _ = std::fs::remove_file(notify::waiter_file(app.session.path()));
+            let last = app.session.lab.settings.last_digest;
+            app.notifier = Some(Notifier::start(cc.egui_ctx.clone(), last));
+            app.state.salas.inbox = app.session.path().parent().map(|p| p.join("inbox"));
+            app.state.salas.scan = true;
+        }
         app
     }
 
@@ -77,6 +92,8 @@ impl Severo {
             quit_unsaved: false,
             snapshot: None,
             resize: None,
+            notifier: None,
+            test_notification: None,
         }
     }
 
@@ -564,7 +581,21 @@ impl Severo {
     fn central(&mut self, ui: &mut egui::Ui) -> Option<settings::Request> {
         let p = theme::palette(ui);
         self.state.track_view();
-        egui::CentralPanel::default()
+        self.state.store = self
+            .session
+            .writable()
+            .then(|| severo_core::attachments::dir(self.session.path()));
+        let dropped: Vec<PathBuf> = ui.input(|i| {
+            let files = &i.raw.dropped_files;
+            files.iter().map(|file| file.path().to_path_buf()).collect()
+        });
+        self.state.dropped.extend(dropped);
+        if self.state.modal_open() && !self.state.dropped.is_empty() {
+            self.state.dropped.clear();
+            self.state.notify("Close the dialog before dropping files");
+        }
+        salas::take_drops(&mut self.state);
+        let request = egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(p.bg))
             .show(ui, |ui| {
                 let st = &mut self.state;
@@ -572,28 +603,36 @@ impl Severo {
                     ui.set_opacity(motion::fade_in(ui.ctx(), st.view_epoch));
                 }
                 let path = self.session.path().to_path_buf();
-                let store = self
-                    .session
-                    .writable()
-                    .then(|| severo_core::attachments::dir(&path));
                 let lab = &mut self.session.lab;
                 let dirty = &mut self.session.dirty;
+                attach::collect(lab, st, dirty);
                 match st.view {
                     View::Overview => dashboard::show(ui, lab, st, dirty),
-                    View::Notebook => notebook::show(ui, lab, st, dirty, store.as_deref()),
+                    View::Notebook => notebook::show(ui, lab, st, dirty),
                     View::Protocols => protocols::show(ui, lab, st, dirty),
                     View::Plates => plates::show(ui, lab, st, dirty),
                     View::Blots => blots::show(ui, lab, st, dirty),
                     View::Culture => culture::show(ui, lab, st, dirty),
                     View::Inventory => inventory::show(ui, lab, st, dirty),
                     View::Stocks => stocks::show(ui, lab, st, dirty),
+                    View::Images => images::show(ui, lab, st, dirty),
+                    View::Growth => growth::show(ui, lab, st, dirty),
                     View::Timers => timers::show(ui, lab, st, dirty),
                     View::Calculators => calculators::show(ui, &mut st.calc),
                     View::Settings => return settings::show(ui, lab, st, dirty, &path),
                 }
                 None
             })
-            .inner
+            .inner;
+        if !self.state.dropped.is_empty() {
+            self.state.dropped.clear();
+            self.state
+                .notify("Open an entry, plate, blot, culture or stock to attach files");
+        }
+        if ui.input(|i| !i.raw.hovered_files.is_empty()) {
+            drop_overlay(ui.ctx(), &p);
+        }
+        request
     }
 
     fn modals(&mut self, ctx: &egui::Context) {
@@ -634,7 +673,7 @@ impl Severo {
                     ctx,
                     "reset-lab",
                     "Clear all lab data?",
-                    "Every notebook entry, protocol, culture, reagent, stock and timer will be removed from this lab file. A backup is written first.",
+                    "Every notebook entry, protocol, culture, cell count, growth curve, image record, reagent, stock and timer will be removed from this lab file. A backup is written first.",
                     "Clear all data",
                 ) {
                     if confirmed {
@@ -644,6 +683,14 @@ impl Severo {
                 }
             }
             _ => {}
+        }
+        if self.state.wizard.is_none() {
+            salas::show(
+                ctx,
+                &mut self.session.lab,
+                &mut self.state,
+                &mut self.session.dirty,
+            );
         }
         if self.close_blocked {
             self.close_blocked_modal(ctx);
@@ -691,15 +738,58 @@ impl Severo {
         }
     }
 
-    fn tick_timers(&mut self) {
+    fn tick_timers(&mut self, ctx: &egui::Context) {
         let now = Local::now();
-        let mut changed = false;
+        let mut finished = Vec::new();
         for timer in &mut self.session.lab.timers {
-            changed |= timer.tick(now);
+            if timer.tick(now) {
+                finished.push(timer.display_label().to_owned());
+            }
         }
-        if changed {
-            self.state.notify("A timer finished");
+        if !finished.is_empty() {
+            self.state
+                .notify(format!("{} finished", finished.join(", ")));
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
+                egui::UserAttentionType::Informational,
+            ));
             self.session.dirty = true;
+        }
+    }
+
+    fn test_notification(&mut self, ctx: &egui::Context) {
+        let (tx, rx) = mpsc::channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(notify::show("Severo", "Notifications work."));
+            ctx.request_repaint();
+        });
+        self.test_notification = Some(rx);
+    }
+
+    /// Keeps the notification thread's list current and reports its failures.
+    fn notifications(&mut self) {
+        if let Some(sent) = self
+            .test_notification
+            .as_ref()
+            .and_then(|rx| rx.try_recv().ok())
+        {
+            self.test_notification = None;
+            match sent {
+                Ok(()) => self.state.notify("Test notification sent"),
+                Err(err) => self.state.notify(err),
+            }
+        }
+        let Some(notifier) = &mut self.notifier else {
+            return;
+        };
+        if let Some(day) = notifier.update(&self.session.lab)
+            && self.session.lab.settings.last_digest != Some(day)
+        {
+            self.session.lab.settings.last_digest = Some(day);
+            self.session.dirty = true;
+        }
+        if let Some(err) = notifier.error() {
+            self.state.notify(err);
         }
     }
 
@@ -715,7 +805,13 @@ impl Severo {
     pub fn ui_root(&mut self, ui: &mut egui::Ui) {
         self.ensure_theme(ui.ctx());
         self.ensure_title(ui.ctx());
-        self.tick_timers();
+        self.tick_timers(ui.ctx());
+        if ui.input(|i| {
+            let mut events = i.raw.events.iter();
+            events.any(|e| matches!(e, egui::Event::WindowFocused(true)))
+        }) {
+            self.state.salas.scan = true;
+        }
         let setting_up = self.state.wizard.is_some();
         if !setting_up {
             self.handle_shortcuts(ui);
@@ -750,8 +846,10 @@ impl Severo {
         match request {
             Some(settings::Request::Save) => self.save_now(),
             Some(settings::Request::ExportBackup) => self.export_backup(),
+            Some(settings::Request::TestNotification) => self.test_notification(ui.ctx()),
             None => {}
         }
+        self.notifications();
         self.autosave(ui.ctx());
 
         // One repaint at the deadline, not a poll while it shows.
@@ -764,7 +862,10 @@ impl Severo {
             }
         }
 
-        Snapshot::step(&mut self.snapshot, ui.ctx());
+        // Images open on a thread: wait for them.
+        if !self.state.images.busy() {
+            Snapshot::step(&mut self.snapshot, ui.ctx());
+        }
     }
 }
 
@@ -772,6 +873,39 @@ impl eframe::App for Severo {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.ui_root(ui);
     }
+
+    /// Timers keep counting with the app closed, so they must also ring then.
+    fn on_exit(&mut self) {
+        let lab = &self.session.lab;
+        if self.notifier.is_some()
+            && lab.settings.notifications
+            && self.session.writable()
+            && lab.timers.iter().any(|t| t.is_running())
+            && let Err(err) = notify::spawn_waiter(self.session.path())
+        {
+            eprintln!("could not keep the timers ringing: {err}");
+        }
+    }
+}
+
+fn drop_overlay(ctx: &egui::Context, p: &theme::Palette) {
+    let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("drop-overlay"));
+    let painter = ctx.layer_painter(layer);
+    let rect = ctx.content_rect().shrink(theme::SP_SM);
+    painter.rect(
+        rect,
+        theme::RADIUS,
+        p.bg.gamma_multiply(0.9),
+        egui::Stroke::new(2.0, p.accent),
+        egui::StrokeKind::Inside,
+    );
+    painter.text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        "Drop files to attach them here",
+        theme::display(theme::T_TITLE),
+        p.text,
+    );
 }
 
 /// False once dismissed.
@@ -790,7 +924,7 @@ fn shortcuts_modal(ctx: &egui::Context) -> bool {
             .num_columns(2)
             .spacing(vec2(28.0, 7.0))
             .show(ui, |ui| {
-                let rows: [(&str, &str); 10] = [
+                let rows: [(&str, &str); 11] = [
                     ("New notebook entry", &Shortcut::NEW_ENTRY.hint()),
                     ("Save now", &Shortcut::SAVE.hint()),
                     ("Preferences", &Shortcut::PREFERENCES.hint()),
@@ -803,6 +937,7 @@ fn shortcuts_modal(ctx: &egui::Context) -> bool {
                     ),
                     ("Plate map: label, clear, deselect", "Enter, Delete, Esc"),
                     ("Zoom the interface", &format!("{MOD} + / − / 0")),
+                    ("Images: undo the last mark edit", &format!("{MOD}+Z")),
                     ("Close a dialog", "Esc"),
                 ];
                 for (label, keys) in rows {

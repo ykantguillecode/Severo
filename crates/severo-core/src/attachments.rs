@@ -58,7 +58,9 @@ pub fn path(dir: &Path, attachment: &Attachment) -> Option<PathBuf> {
 
 pub fn is_image(attachment: &Attachment) -> bool {
     let name = attachment.file.to_lowercase();
-    [".png", ".jpg", ".jpeg"].iter().any(|e| name.ends_with(e))
+    [".png", ".jpg", ".jpeg", ".tif", ".tiff"]
+        .iter()
+        .any(|e| name.ends_with(e))
 }
 
 #[cfg(test)]

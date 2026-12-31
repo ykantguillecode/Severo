@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::format::today;
 use crate::lab::Id;
+use crate::notebook::model::Attachment;
+use crate::salas::SalasLink;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -21,6 +23,11 @@ pub struct Stock {
     pub position: String,
     pub stored: NaiveDate,
     pub notes: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<Attachment>,
+    /// The Salas session holding this stock's sequence.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub salas: Option<SalasLink>,
 }
 
 impl Default for Stock {
@@ -37,6 +44,8 @@ impl Default for Stock {
             position: String::new(),
             stored: today(),
             notes: String::new(),
+            attachments: Vec::new(),
+            salas: None,
         }
     }
 }

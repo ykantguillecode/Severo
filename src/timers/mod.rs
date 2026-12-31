@@ -155,7 +155,11 @@ pub fn show(ui: &mut egui::Ui, lab: &mut Lab, st: &mut UiState, dirty: &mut bool
             });
             widgets::caption(
                 ui,
-                "No sound: the timer shows in the sidebar count and Today.",
+                if lab.settings.notifications {
+                    "A notification rings when it ends, even with Severo closed."
+                } else {
+                    "Notifications are off: the timer shows in the sidebar count and Today."
+                },
             );
             ui.add_space(SP_MD);
         }

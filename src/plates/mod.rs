@@ -8,6 +8,7 @@ pub use severo_core::plates::model;
 use crate::widgets::Needle;
 use egui::{Layout, Margin, Ui};
 
+use crate::attach;
 use crate::format::{count, short_date};
 use crate::lab::{Id, Lab};
 use crate::notebook;
@@ -202,6 +203,11 @@ fn detail(ui: &mut Ui, lab: &mut Lab, index: usize, st: &mut UiState, dirty: &mu
             qpcr::show(ui, &mut lab.plates[index], &mut st.plates.qpcr, dirty);
         });
     }
+    ui.vertical(|ui| {
+        ui.set_max_width(ui.available_width().min(640.0));
+        let plate = &mut lab.plates[index];
+        *dirty |= attach::section(ui, plate.id, &mut plate.attachments, st);
+    });
 }
 
 fn header(ui: &mut Ui, lab: &mut Lab, index: usize, st: &mut UiState, dirty: &mut bool) {

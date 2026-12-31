@@ -3,8 +3,11 @@
 use chrono::{DateTime, Local, NaiveDate};
 
 use crate::blots::model::Blot;
+use crate::counts::CellCount;
 use crate::culture::model::FreezeBatch;
 use crate::format::{count, format_duration};
+use crate::growth::model::GrowthCurve;
+use crate::images::ImageRecord;
 use crate::lab::{Id, Lab};
 use crate::notebook::model::{Note, NoteStatus};
 use crate::plates::model::Plate;
@@ -17,6 +20,9 @@ pub struct Day<'a> {
     /// Plates dated this day that no entry links to.
     pub loose_plates: Vec<&'a Plate>,
     pub loose_blots: Vec<&'a Blot>,
+    pub counts: Vec<&'a CellCount>,
+    pub growth: Vec<&'a GrowthCurve>,
+    pub images: Vec<&'a ImageRecord>,
     pub frozen: Vec<&'a FreezeBatch>,
     /// Batches with a thaw this day, with the vials thawed.
     pub thawed: Vec<(&'a FreezeBatch, u32)>,
@@ -27,6 +33,9 @@ impl Day<'_> {
         self.notes.is_empty()
             && self.loose_plates.is_empty()
             && self.loose_blots.is_empty()
+            && self.counts.is_empty()
+            && self.growth.is_empty()
+            && self.images.is_empty()
             && self.frozen.is_empty()
             && self.thawed.is_empty()
     }
@@ -49,6 +58,13 @@ impl Lab {
                 .iter()
                 .filter(|b| b.date == date && b.note_id.is_none())
                 .collect(),
+            counts: self
+                .counts
+                .iter()
+                .filter(|c| c.at.date_naive() == date)
+                .collect(),
+            growth: self.growth.iter().filter(|g| g.date == date).collect(),
+            images: self.images.iter().filter(|i| i.date == date).collect(),
             frozen: self.freezes.iter().filter(|f| f.frozen == date).collect(),
             thawed: self
                 .freezes

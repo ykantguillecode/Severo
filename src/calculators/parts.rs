@@ -52,8 +52,11 @@ pub(super) fn short(ui: &mut Ui, drag: egui::DragValue<'_>) -> egui::Response {
     .inner
 }
 
-pub(super) fn number(ui: &mut Ui, label: &str, value: &mut f64, speed: f64, suffix: &str) -> bool {
+/// A typed "nan" or "inf" is dropped: the file would hold it as `null` and no
+/// longer load.
+pub(crate) fn number(ui: &mut Ui, label: &str, value: &mut f64, speed: f64, suffix: &str) -> bool {
     let mut changed = false;
+    let before = *value;
     widgets::field(ui, label, |ui| {
         let drag = egui::DragValue::new(value)
             .speed(speed)
@@ -61,6 +64,9 @@ pub(super) fn number(ui: &mut Ui, label: &str, value: &mut f64, speed: f64, suff
             .suffix(suffix);
         changed = short(ui, drag).changed();
     });
+    if !value.is_finite() {
+        *value = before;
+    }
     changed
 }
 
@@ -74,7 +80,7 @@ pub(super) fn verdict(ui: &mut Ui, note: &str, error: Option<&str>) {
     widgets::small(ui, text, color);
 }
 
-pub(super) fn result_card(
+pub(crate) fn result_card(
     ui: &mut Ui,
     title: &str,
     value: String,
@@ -126,7 +132,7 @@ pub(super) fn result_card(
 
 /// At least `decimals` places, and enough of them that a non-zero value never
 /// reads as zero.
-pub(super) fn fmt(value: f64, decimals: usize) -> String {
+pub(crate) fn fmt(value: f64, decimals: usize) -> String {
     if !value.is_finite() {
         return "—".to_owned();
     }
